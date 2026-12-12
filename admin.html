@@ -175,6 +175,26 @@ tr:last-child td{border-bottom:0;}
 @media (max-width:640px){.frow2{grid-template-columns:80px minmax(0,1fr);} .frow2 .det{grid-column:2;}}
 .foot-note{font-size:0.78rem; color:var(--muted); margin-top:34px; max-width:760px;}
 [hidden]{display:none !important;}
+
+/* all-builds tab */
+.bgrid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-top:16px;}
+@media (max-width:1000px){.bgrid{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media (max-width:640px){.bgrid{grid-template-columns:minmax(0,1fr);}}
+.bcard .delta{font-size:0.78rem; color:var(--muted); display:flex; flex-wrap:wrap; gap:0 6px;}
+.bgrid{align-items:start;}
+.bcard{display:flex; flex-direction:column; gap:10px; cursor:pointer; transition:border-color .15s;}
+.bcard:hover{border-color:var(--accent-line);}
+.bcard.off{cursor:default;}
+.bhead{display:flex; justify-content:space-between; align-items:flex-start; gap:10px;}
+.bname{font-weight:600; font-size:1.02rem; overflow-wrap:anywhere;}
+.bsrc{font-family:'IBM Plex Mono',monospace; font-size:0.62rem; letter-spacing:0.1em; text-transform:uppercase; color:var(--muted); margin-top:2px;}
+.bbig{font-size:1.9rem; font-weight:600; line-height:1.1; letter-spacing:-0.01em;}
+.bsub{font-size:0.78rem; color:var(--muted);}
+.bmeta{display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 12px; font-size:0.8rem; color:var(--muted);}
+.bmeta b{color:var(--text); font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.bhint{font-size:0.82rem; color:var(--muted);}
+.bar-actions{display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:16px;}
+.bar-actions .say{font-size:0.8rem; color:var(--muted);}
 </style>
 </head>
 <body>
@@ -307,7 +327,8 @@ function setKey(k, remember){
 function clearKey(){ safe(function(){ sessionStorage.removeItem('rl-admin'); localStorage.removeItem('rl-admin'); }); }
 
 var state = { data: null, range: 30, tab: 'overview', site: null, busy: false };
-var TABS_ADMIN = [['overview','Overview'],['traffic','Traffic'],['business','Business'],['health','Health']];
+var TABS_ADMIN = [['overview','Overview'],['builds','All builds'],['traffic','Traffic'],['business','Business'],['health','Health']];
+var API_DIGEST = API.replace('/admin/data', '/admin/digest');
 
 /* ---------- theme ---------- */
 $('themeToggle').addEventListener('click', function(){
@@ -631,7 +652,173 @@ function viewTraffic(d){
     listCard('Top pages', 'Page views', barList(s.pages.slice(0, 8))),
     listCard('Where visitors come from', 'Page views by referrer', barList(s.referrers.slice(0, 8))),
     listCard('Countries', 'Page views', barList(s.countries.slice(0, 8))),
-    listCard('Devices and browsers', 'Page views', h('div', {}, [barList(s.devices), h('div', { style: 'height:14px' }), barList(s.browsers.slice(0, 5))]))
+    listCard('Devices and browsers', 'Page views', h('div', {}, [barList(s.devices), (s.browsers || []).length ? h('div', { style: 'height:14px' }) : null, (s.browsers || []).length ? barList(s.browsers.slice(0, 5)) : null])),
+    (s.extras && s.extras.actions && s.extras.actions.length) ? listCard('What visitors did', 'Clicks, calls and links from this build’s own tracker', barList(s.extras.actions)) : null
+  ].filter(Boolean)));
+  trackerCards(s).forEach(function(n){ f.appendChild(n); });
+  return f;
+}
+
+
+/* ---------- tracker quality cards ---------- */
+function durText(sec){ sec = Math.round(sec || 0); return sec >= 60 ? Math.floor(sec / 60) + 'm ' + (sec % 60) + 's' : sec + 's'; }
+// Google's "Core Web Vitals" thresholds: good / needs work / poor
+function vitalRate(kind, v){
+  var t = { lcp: [2500, 4000], cls: [0.1, 0.25], ttfb: [800, 1800] }[kind];
+  return v <= t[0] ? 'ok' : v <= t[1] ? 'warn' : 'down';
+}
+function vitalsCard(x){
+  if (!x || !x.vitals || !x.vitals.n) return null;
+  var v = x.vitals;
+  var rows = [['Loading speed (LCP)', (v.lcp / 1000).toFixed(1) + ' s', vitalRate('lcp', v.lcp), 'Time until the main content shows. Under 2.5 s is good.'],
+              ['Layout jumping (CLS)', v.cls.toFixed(2), vitalRate('cls', v.cls), 'How much the page shifts while loading. Under 0.1 is good.'],
+              ['Server response (TTFB)', Math.round(v.ttfb) + ' ms', vitalRate('ttfb', v.ttfb), 'How fast the host answers. Under 800 ms is good.']];
+  return listCard('Page speed', 'Typical visitor (75th percentile), from ' + nf.format(v.n) + ' visits',
+    h('div', { class: 'blist' }, rows.map(function(r){
+      return h('div', { style: 'display:flex; justify-content:space-between; align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--line);' }, [
+        h('div', { style: 'min-width:0;' }, [h('div', { text: r[0], style: 'font-weight:500;' }), h('div', { class: 'muted', style: 'font-size:.76rem;', text: r[3] })]),
+        h('div', { style: 'display:flex; align-items:center; gap:10px; flex:none;' }, [h('b', { text: r[1] }), badge(r[2])])]);
+    })));
+}
+function trackerCards(s){
+  var x = s.extras || {}, out = [];
+  if (x.engagement && x.engagement.n) {
+    var e = x.engagement;
+    out.push(h('div', { class: 'grid g3', style: 'margin-top:16px;' }, [
+      stat('Time on page', durText(e.avgSec), h('div', { class: 'delta', text: 'Average, tab in view' })),
+      stat('Scrolled', Math.round(e.scroll) + '%', h('div', { class: 'delta', text: 'Average depth down the page' })),
+      stat('Quick exits', Math.round(e.quick * 100) + '%', h('div', { class: 'delta', text: 'Left within 10 s without scrolling far' }))
+    ]));
+  }
+  var row = [vitalsCard(x),
+    (x.errors && x.errors.length) ? listCard('Page errors', 'Problems visitors’ browsers hit on this site', barList(x.errors)) : null,
+    (x.campaigns && x.campaigns.length) ? listCard('Campaigns', 'From utm_ links, page views', barList(x.campaigns)) : null,
+    (x.os && x.os.length) ? listCard('Operating systems', 'Page views', barList(x.os)) : null].filter(Boolean);
+  if (row.length) out.push(h('div', { class: 'grid g2' }, row));
+  return out;
+}
+
+/* ---------- all builds ---------- */
+function topOf(list){ return list && list[0] ? list[0].k : ''; }
+function reportText(d){
+  var L = [], range = d.range, tv = 0, tp = 0, ok = 0, waiting = [];
+  L.push('Builds report, last ' + range + ' days (to ' + new Date(d.generatedAt).toISOString().slice(0, 10) + ')', '');
+  (d.sites || []).forEach(function(s){
+    if (!s.connected) { if (s.error) L.push('- ' + s.name + ': problem, ' + s.error); else waiting.push(s.name); return; }
+    ok++; tv += s.totals.visits; tp += s.totals.prevVisits;
+    var pct = s.totals.prevVisits ? ' (' + (s.totals.visits >= s.totals.prevVisits ? '+' : '') + Math.round((s.totals.visits - s.totals.prevVisits) / s.totals.prevVisits * 100) + '%)' : '';
+    var line = '- ' + s.name + ': ' + nf.format(s.totals.visits) + ' visitors' + pct + ', ' + nf.format(s.totals.views) + ' page views';
+    if (topOf(s.pages)) line += ', top page ' + topOf(s.pages);
+    if (topOf(s.referrers)) line += ', top source ' + topOf(s.referrers);
+    L.push(line);
+    var ex = s.extras || {};
+    if (ex.engagement && ex.engagement.n) L.push('    ' + durText(ex.engagement.avgSec) + ' on page, ' + Math.round(ex.engagement.scroll) + '% scroll, ' + Math.round(ex.engagement.quick * 100) + '% quick exits' + (ex.vitals && ex.vitals.n ? ', LCP ' + (ex.vitals.lcp / 1000).toFixed(1) + 's' : ''));
+    ((s.extras && s.extras.actions) || []).slice(0, 3).forEach(function(a){ L.push('    ' + a.k + ': ' + a.n); });
+  });
+  if (waiting.length) L.push('- Not reporting yet: ' + waiting.join(', '));
+  L.push('', 'Total: ' + nf.format(tv) + ' visitors across ' + ok + ' builds' + (tp ? ' (' + (tv >= tp ? '+' : '') + Math.round((tv - tp) / tp * 100) + '% vs previous ' + range + ' days)' : ''));
+  var m = d.money, l = d.leads;
+  if (m && m.connected) L.push('Money' + (m.mode === 'test' ? ' (Stripe test mode)' : '') + ': ' + gbp(m.revenue) + ' from ' + m.count + ' payments, ' + gbp(m.outstanding.pence) + ' outstanding');
+  if (l && l.enabled) L.push('Leads: ' + l.quotes + ' quote requests, ' + l.accepted + ' accepted');
+  return L.join('\n');
+}
+
+function viewBuilds(d){
+  var f = h('div', {}), sites = d.sites || [], T = totals(d), lbl = 'vs previous ' + d.range + ' days';
+  var reporting = sites.filter(function(s){ return s.connected; }).length;
+  var live = sum(sites, function(s){ return (s.extras && s.extras.live) || 0; });
+  var problems = sites.filter(function(s){ return s.error; }).length;
+
+  f.appendChild(h('div', { class: 'grid g4' }, [
+    stat('Visitors · all builds', num(T.visits), deltaEl(T.visits, T.prevVisits, true, lbl), T.series.length ? bucket(T.series, 12) : null),
+    stat('Page views', num(T.views), deltaEl(T.views, T.prevViews, true, lbl)),
+    stat('Builds reporting', reporting + ' of ' + sites.length, h('div', { class: 'delta', text: problems ? problems + ' with a problem' : (sites.length - reporting) + ' waiting for setup' })),
+    stat('On a site right now', String(live), h('div', { class: 'delta', text: 'From builds with their own tracker' }))
+  ]));
+
+  var say = h('span', { class: 'say', role: 'status', 'aria-live': 'polite' });
+  var tgBtn = h('button', { class: 'btn primary', type: 'button', text: 'Send report to Telegram', onclick: function(){
+    tgBtn.disabled = true; say.textContent = 'Sending…';
+    fetch(API_DIGEST + '?range=' + d.range, { method: 'POST', headers: { 'Authorization': 'Bearer ' + getKey() } })
+      .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok || !j.ok) throw new Error('failed'); say.textContent = 'Sent. Check Telegram.'; }); })
+      .catch(function(){ say.textContent = 'Couldn’t send. Check the Health tab.'; })
+      .then(function(){ tgBtn.disabled = false; });
+  } });
+  var cpBtn = h('button', { class: 'btn', type: 'button', text: 'Copy as text report', onclick: function(){
+    var t = reportText(d);
+    var done = function(){ say.textContent = 'Copied.'; };
+    var fallback = function(){ var ta = h('textarea', { style: 'position:fixed;opacity:0;' }); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (e) { say.textContent = 'Couldn’t copy.'; } document.body.removeChild(ta); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, fallback); else fallback();
+  } });
+  f.appendChild(h('div', { class: 'bar-actions' }, [tgBtn, cpBtn, say]));
+  f.appendChild(h('p', { class: 'muted', style: 'font-size:.8rem; margin-top:8px;', text: 'The same report also lands in Telegram every day at 08:15 UTC, and any time you send /report to the bot.' }));
+
+  var cards = sites.map(function(s){
+    var src = s.src === 'feed' ? 'Own stats feed' : s.src === 'tracker' ? 'Ric-Lee tracker' : 'Cloudflare analytics';
+    if (!s.connected) {
+      var hint = s.src === 'feed' ? 'Deploy stats.js to this build and set STATS_KEY (see SETUP.md).' : 'Paste the tracker snippet into this site (panel below).';
+      return h('div', { class: 'card bcard off' }, [
+        h('div', { class: 'bhead' }, [h('div', {}, [h('div', { class: 'bname', text: s.name }), h('div', { class: 'bsrc', text: src })]), badge(s.error ? 'down' : 'unknown')]),
+        h('div', { class: s.error ? 'bhint' : 'bhint', style: s.error ? 'color:var(--crit-text)' : '', text: s.error || s.note || 'Not connected yet.' }),
+        (s.error || s.note) ? null : h('div', { class: 'bhint', text: hint })
+      ]);
+    }
+    var ppv = s.totals.visits ? (s.totals.views / s.totals.visits).toFixed(1) : '—';
+    var acts = ((s.extras && s.extras.actions) || []).slice(0, 3);
+    var eg = s.extras && s.extras.engagement, vt = s.extras && s.extras.vitals, er = (s.extras && s.extras.errors) || [];
+    var meta = [
+      ['Page views', nf.format(s.totals.views) + ' · ' + ppv + ' per visit'],
+      ['Top page', topOf(s.pages) || '—'],
+      ['Top source', topOf(s.referrers) || '—']
+    ];
+    acts.forEach(function(a){ meta.push([a.k.split(':')[0], a.k.indexOf(':') !== -1 ? a.k.slice(a.k.indexOf(':') + 1).trim() + ' · ' + a.n : String(a.n)]); });
+    if (eg && eg.n) meta.push(['On page', durText(eg.avgSec) + ' · ' + Math.round(eg.scroll) + '% scroll']);
+    if (vt && vt.n) meta.push(['Speed', 'LCP ' + (vt.lcp / 1000).toFixed(1) + ' s']);
+    if (er.length) meta.push(['Errors', String(er.reduce(function(a, r){ return a + r.n; }, 0))]);
+    if (s.extras && s.extras.live) meta.push(['Live now', String(s.extras.live)]);
+    var kids = [];
+    meta.forEach(function(m){ kids.push(h('span', { text: m[0] })); kids.push(h('b', { title: m[1], text: m[1] })); });
+    return h('div', { class: 'card bcard', tabindex: '0', role: 'button', 'aria-label': s.name + ', open traffic detail',
+      onclick: function(){ state.site = s.id; setTab('traffic'); },
+      onkeydown: function(ev){ if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); state.site = s.id; setTab('traffic'); } } }, [
+      h('div', { class: 'bhead' }, [h('div', {}, [h('div', { class: 'bname', text: s.name }), h('div', { class: 'bsrc', text: src })]), badge('ok')]),
+      h('div', {}, [h('div', { class: 'bbig', text: nf.format(s.totals.visits) }), h('div', { class: 'bsub', text: 'visitors' }), deltaEl(s.totals.visits, s.totals.prevVisits, true, lbl)]),
+      h('div', { style: 'height:30px;' }, [spark(bucket(s.series.map(function(x){ return x.visits; }), 14))]),
+      h('div', { class: 'bmeta' }, kids)
+    ]);
+  });
+  f.appendChild(h('div', { class: 'bgrid' }, cards));
+
+  // install panel: one line per site, same for every build
+  var origin = API.replace('/admin/data', '');
+  var inst = sites.filter(function(s){ return s.src !== 'feed'; });
+  if (inst.length) {
+    f.appendChild(h('div', { class: 'sec-title' }, [h('h2', { text: 'Install the tracker' })]));
+    f.appendChild(h('p', { class: 'muted', style: 'font-size:.85rem; margin:8px 0 0; max-width:70ch;', text: 'Paste this one line just before </body> (or in the head) on every page of the site. It’s cookieless, stores no personal data, and honours Do Not Track. Add data-rl="name" to any button to count its clicks. Phone, email and WhatsApp taps, outbound links, downloads and forms are counted automatically.' }));
+    f.appendChild(h('div', { class: 'card', style: 'margin-top:12px;' }, inst.map(function(s, i){
+      var line = '<script defer src="' + origin + '/t.js" data-site="' + s.id + '"></' + 'script>';
+      var st = s.src === 'tracker' ? 'Receiving data' : 'Waiting for first visit';
+      var cbtn = h('button', { class: 'btn', type: 'button', text: 'Copy', onclick: function(){
+        var done = function(){ cbtn.textContent = 'Copied'; setTimeout(function(){ cbtn.textContent = 'Copy'; }, 1500); };
+        var fb = function(){ var ta = h('textarea', { style: 'position:fixed;opacity:0;' }); ta.value = line; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (e) {} document.body.removeChild(ta); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(line).then(done, fb); else fb();
+      } });
+      return h('div', { style: 'display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 14px; align-items:center; padding:12px 0;' + (i ? ' border-top:1px solid var(--line);' : '') }, [
+        h('div', { style: 'min-width:0;' }, [
+          h('div', { style: 'display:flex; gap:10px; align-items:center; flex-wrap:wrap;' }, [h('b', { text: s.name }), badge(s.src === 'tracker' ? 'ok' : 'unknown'), h('span', { class: 'muted', style: 'font-size:.78rem;', text: st })]),
+          h('code', { style: 'display:block; margin-top:6px; font-family:IBM Plex Mono,monospace; font-size:.74rem; overflow-x:auto; white-space:nowrap; padding:6px 8px; background:var(--accent-soft); border-radius:6px;', text: line })]),
+        cbtn]);
+    })));
+  }
+
+  // business telemetry for the main brand
+  var m = d.money || {}, l = d.leads || {};
+  f.appendChild(h('div', { class: 'sec-title' }, [h('h2', { text: 'Business telemetry · ric-lee.co.uk' }), m.mode === 'test' ? h('span', { class: 'chip', text: 'Stripe test mode' }) : null]));
+  f.appendChild(h('div', { class: 'grid g4', style: 'margin-top:12px;' }, [
+    m.connected ? stat('Revenue', gbpShort(m.revenue), deltaEl(m.revenue, m.prevRevenue, true, lbl)) : stat('Revenue', '—', h('div', { class: 'delta', text: 'Stripe not connected' })),
+    l.enabled ? stat('Quote requests', nf.format(l.quotes), deltaEl(l.quotes, l.prevQuotes, true, lbl)) : stat('Quote requests', '—', h('div', { class: 'delta', text: 'Event log not connected' })),
+    l.enabled ? stat('Accept rate', l.acceptRate == null ? '—' : Math.round(l.acceptRate * 100) + '%', h('div', { class: 'delta', text: l.accepted + ' accepted · ' + l.declined + ' declined' })) : stat('Accept rate', '—', h('div', { class: 'delta', text: 'Event log not connected' })),
+    m.connected ? stat('Outstanding', gbpShort(m.outstanding.pence), h('div', { class: 'delta' }, [h('span', { class: m.outstanding.overdue ? 'down' : '', text: m.outstanding.count + ' open' + (m.outstanding.overdue ? ' · ' + m.outstanding.overdue + ' overdue' : '') })])) : stat('Outstanding', '—', h('div', { class: 'delta', text: 'Stripe not connected' }))
   ]));
   return f;
 }
@@ -709,19 +896,19 @@ function render(){
   });
   tb.style.display = tabs.length > 1 ? '' : 'none';
   var frame = $('frame'); frame.textContent = '';
-  var v = state.tab === 'traffic' ? viewTraffic(d) : state.tab === 'business' ? viewBusiness(d) : state.tab === 'health' ? viewHealth(d) : viewOverview(d);
+  var v = state.tab === 'traffic' ? viewTraffic(d) : state.tab === 'builds' ? viewBuilds(d) : state.tab === 'business' ? viewBusiness(d) : state.tab === 'health' ? viewHealth(d) : viewOverview(d);
   frame.appendChild(v); frame.classList.remove('busy');
   redraws.forEach(function(fn){ fn(); });
   $('stamp').textContent = 'Updated ' + new Date(d.generatedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   $('footNote').textContent = d.role === 'admin'
-    ? 'Traffic comes from Cloudflare Web Analytics (privacy-friendly, sampled, so treat it as a close estimate; people who block analytics aren’t counted). Money comes live from Stripe. Leads and health come from the worker’s own event log, which only counts things from the day it was switched on.'
+    ? 'Traffic comes from the Ric-Lee tracker (cookieless; people with Do Not Track on or script blockers aren’t counted, so treat it as a close estimate), falling back to Cloudflare Web Analytics for a site that hasn’t got the snippet yet. UMNi and Rev-Restore use their own stats feeds. “Visits” are unique visitors per day, added up. Money comes live from Stripe. Leads and health come from the worker’s own event log, which only counts things from the day it was switched on.'
     : 'Traffic comes from Cloudflare Web Analytics. It is privacy-friendly and sampled, so treat the numbers as a close estimate. Visitors who block analytics aren’t counted.';
 }
 var rz; window.addEventListener('resize', function(){ clearTimeout(rz); rz = setTimeout(function(){ redraws.forEach(function(fn){ fn(); }); }, 120); });
 
 /* ---------- boot ---------- */
 var hash = (location.hash || '').replace('#', '');
-if (['overview', 'traffic', 'business', 'health'].indexOf(hash) !== -1) state.tab = hash;
+if (['overview', 'builds', 'traffic', 'business', 'health'].indexOf(hash) !== -1) state.tab = hash;
 var k = getKey();
 if (k) load(k); else showLogin('');
 })();
